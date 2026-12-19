@@ -1,22 +1,31 @@
 # Email Bot - Report Generator
 
-A Python automation bot that reads emails from Outlook (university notifications) and Gmail (personal emails) and generates Excel reports.
+A Python automation bot that reads emails from Outlook (university notifications) and Gmail (personal emails), sorts them into categories and generates an Excel report. It can also send the finished report by email.
+
+![Summary sheet of the demo report](docs/summary.png)
+
+![University, notification and personal messages of the demo report](docs/notifications.png)
+
+Both images come from `python demo.py`, which uses **fictional messages**.
 
 ## Features
 
 - Connect to Outlook for university emails and notifications
-- Connect to Gmail for personal emails (from specific senders)
-- Automatic email categorization (University, Notifications, Personal)
+- Connect to Gmail for personal emails (from a specific sender)
+- Automatic email categorization (University, Notifications, Personal), with keywords in Spanish and English
 - Generate formatted Excel (XLSX) reports with email data
 - Summary statistics sheet
+- Optional delivery of the report by SMTP
 - Easy configuration via `.env` file
 - Scheduled automation support
+- Read-only: it never deletes, moves or marks a message as read
+- If one mailbox fails, the report is still created with the other
 
 ## Requirements
 
-- Python 3.8+
-- Outlook account (university email)
-- Gmail account (for personal emails)
+- Python 3.9+
+- For real use: one or two mailboxes that allow IMAP with an app password
+- For the demo and the tests: no account at all
 
 ## Installation
 
@@ -33,41 +42,33 @@ cd email-report-bot
 pip install -r requirements.txt
 ```
 
-### 3. Set Up Configuration
+### 3. Try it without an account
 
-Copy `.env.example` to `.env` and fill in your details:
+```bash
+python demo.py
+```
+
+### 4. Set Up Configuration
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env`:
-```
-OUTLOOK_EMAIL=your_university_email@outlook.com
-OUTLOOK_PASSWORD=your_app_password
-MOM_EMAIL=mom_email@gmail.com
-REPORT_OUTPUT_DIR=./reports
-```
+Fill in `.env`. The main settings are:
 
-#### Outlook Setup
-1. Use your university email and password
-2. Or generate an "App Password" for more security:
-   - Go to https://account.microsoft.com/security
-   - Enable two-factor authentication
-   - Create an app password for "Other (Windows Device)"
+| Setting | Meaning | Default |
+|---|---|---|
+| `OUTLOOK_EMAIL`, `OUTLOOK_PASSWORD` | First mailbox and its app password | empty: skipped |
+| `GMAIL_EMAIL`, `GMAIL_APP_PASSWORD` | Second mailbox and its app password | empty: skipped |
+| `PERSONAL_SENDER` | The only sender read from Gmail (`MOM_EMAIL` still works) | empty: Gmail skipped |
+| `INCLUDE_NOTIFICATIONS` | Include that category in the report | `true` |
+| `FETCH_LIMIT` | Newest messages to read from each mailbox | `50` |
+| `REPORT_OUTPUT_DIR` | Output folder | `./reports` |
+| `REPORT_TO` | Send the report to this address (with the `SMTP_*` settings) | empty: not sent |
 
-#### Gmail Setup
-To enable the bot to read Gmail:
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project or select existing
-3. Enable Gmail API
-4. Create OAuth 2.0 credentials (Desktop application)
-5. Download credentials as JSON and save as `gmail_credentials.json` in the project folder
-6. Run the bot once - it will prompt you to authorize
-7. OR use a service account with appropriate permissions
-
-**Current Status**: Gmail integration requires additional setup. See `email_clients.py` for implementation notes.
+Both mailboxes use IMAP with an **app password**; Gmail does not need a Google Cloud project. Many Outlook
+accounts now accept only OAuth, which this project does not implement. The steps for each provider are in
+[INSTALLATION.md](INSTALLATION.md).
 
 ## Usage
 
@@ -84,14 +85,43 @@ The bot will:
 4. Fetch emails from specified sender
 5. Categorize all emails
 6. Generate an Excel report in `./reports/`
+7. Send it by email, only if `REPORT_TO` is set
 
 ### Output
 
 Reports are saved as `email_report_YYYYMMDD_HHMMSS.xlsx` with:
 - **Summary Sheet**: Total counts by category
-- **Universidad Sheet**: University-related emails
-- **Notificaciones Sheet**: Notification emails
-- **Correos Personales Sheet**: Emails from the personal sender you configure
+- **University Sheet**: University-related emails
+- **Notifications Sheet**: Notification emails, and Outlook messages without a known keyword
+- **Personal Sheet**: Emails from the personal sender you configure
+
+## How it works
+
+```mermaid
+flowchart LR
+    O[Outlook<br/>IMAP] --> P[email_clients.py<br/>decode headers, dates, text or HTML]
+    G[Gmail<br/>IMAP, one sender] --> P
+    P --> C[categorizer.py<br/>keywords without accents]
+    C --> R[report_generator.py<br/>Excel workbook]
+    R --> D[(reports/)]
+    R -. optional .-> M[mailer.py<br/>SMTP]
+```
+
+- **Categories.** The subject is compared, without case or accents, with whole words: "exam" matches "Exams" but
+  not "example". University keywords win over notification keywords.
+- **Excel safety.** Message text is always stored as text, so a subject that starts with `=` cannot run as a formula.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+27 tests. They start small IMAP and SMTP servers on `127.0.0.1` and run the complete workflow through real
+sockets: login, read-only search, sender filter, wrong password, unreachable server, report contents, delivery
+with the workbook attached, and a delivery that the server rejects. **They do not prove access to a real Outlook
+or Gmail account**, which depends on the provider and on your credentials.
 
 ## Scheduling (Optional)
 
@@ -121,57 +151,35 @@ Add to crontab:
 
 ```
 email-report-bot/
-├── main.py                 # Main bot script
-├── config.py               # Configuration management
-├── email_clients.py        # Outlook & Gmail clients
-├── report_generator.py     # Excel report generation
-├── requirements.txt        # Python dependencies
-├── .env.example           # Configuration template
-├── .env                   # Configuration (not in git)
-├── README.md              # This file
-└── reports/               # Output folder (created automatically)
-    └── email_report_*.xlsx # Generated reports
+├── main.py                 # Complete workflow
+├── demo.py                 # Same workflow with fictional messages
+├── config.py               # Settings from the environment or .env
+├── email_clients.py        # IMAP client and message parsing
+├── categorizer.py          # Category rules
+├── report_generator.py     # Excel report
+├── mailer.py               # Optional SMTP delivery
+├── tests/                  # Tests and the local IMAP and SMTP servers
+├── .env.example            # Configuration template
+├── INSTALLATION.md         # Provider setup, step by step
+├── TROUBLESHOOTING.md      # Messages, causes and solutions
+├── SECURITY.md             # What is protected and what you must protect
+└── reports/                # Output folder (created automatically, not in Git)
 ```
 
-## Troubleshooting
+## Limitations
 
-### "Failed to authenticate with Outlook"
-- Check your email and password in `.env`
-- Use an app password instead of your regular password
-- Verify two-factor authentication is enabled
-
-### "Gmail credentials file not found"
-- Download OAuth2 credentials from Google Cloud Console
-- Save as `gmail_credentials.json` in project folder
-
-### "No emails found"
-- Check that your email addresses in `.env` are correct
-- Verify you have emails matching the filters
-- Check email folder permissions
-
-### "No module named 'O365'"
-```bash
-pip install -r requirements.txt
-```
+- Password login only (no OAuth), so some Outlook accounts cannot be used.
+- Categories depend on subject keywords; a message without keywords goes by its mailbox.
+- Attachments are not read.
 
 ## Future Enhancements
 
-- [ ] Support for other email providers (Thunderbird, ProtonMail, etc.)
+- [ ] OAuth login for Outlook and Gmail
 - [ ] Advanced email filtering (regex, date ranges)
 - [ ] Email attachment extraction
 - [ ] PDF and Word report formats
 - [ ] Email analytics and charts
-- [ ] Automatic email archiving
-- [ ] Multi-language support
 
 ## License
 
-MIT
-
-## Support
-
-For issues or questions, please check the logs and ensure:
-1. All dependencies are installed: `pip install -r requirements.txt`
-2. `.env` file is properly configured
-3. Email credentials are correct
-4. Two-factor authentication is set up for Outlook (if required)
+MIT, see [LICENSE](LICENSE).

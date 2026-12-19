@@ -1,165 +1,87 @@
+"""Write the categorized messages to an Excel workbook."""
 from datetime import datetime
 from pathlib import Path
-from typing import List, Dict
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
 
-from email_clients import EmailMessage
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
+
+HEADERS = ["Sender", "Subject", "Date", "Body (first 500 characters)", "Source"]
+WIDTHS = [30, 42, 19, 60, 12]
+BODY_LIMIT = 500
+
+HEADER_FILL = PatternFill("solid", start_color="366092")
+TOTAL_FILL = PatternFill("solid", start_color="D9E1F2")
+HEADER_FONT = Font(bold=True, color="FFFFFF")
+BORDER = Border(*[Side(style="thin")] * 4)
+
+
+def write_text(cell, value):
+    """Store text as text: a subject such as =HYPERLINK(...) must never run as a formula."""
+    cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)
+    cell.data_type = "s"
 
 
 class ReportGenerator:
-    """Generate Excel reports from email data"""
-    
-    def __init__(self, output_dir: Path = Path('./reports')):
+    """Create `email_report_<timestamp>.xlsx` with a summary and one sheet per category."""
+
+    def __init__(self, output_dir=Path("reports")):
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(exist_ok=True)
-        
-    def generate_report(self, emails_by_category: Dict[str, List[EmailMessage]]) -> Path:
-        """Generate Excel report with multiple sheets"""
-        try:
-            workbook = Workbook()
-            workbook.remove(workbook.active)  # Remove default sheet
-            
-            # Create sheets for each category
-            for category, emails in emails_by_category.items():
-                if emails:
-                    self._create_sheet(workbook, category, emails)
-            
-            # Create summary sheet
-            self._create_summary_sheet(workbook, emails_by_category)
-            
-            # Save workbook
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            filename = f"email_report_{timestamp}.xlsx"
-            filepath = self.output_dir / filename
-            
-            workbook.save(filepath)
-            print(f"✓ Report generated: {filepath}")
-            return filepath
-            
-        except Exception as e:
-            print(f"✗ Error generating report: {e}")
-            raise
 
-    def _create_sheet(self, workbook: Workbook, sheet_name: str, emails: List[EmailMessage]) -> None:
-        """Create a worksheet with email data"""
-        sheet = workbook.create_sheet(title=sheet_name[:31])  # Excel max 31 chars
-        
-        # Define headers
-        headers = ['Remitente', 'Asunto', 'Fecha', 'Cuerpo (primeros 500 caracteres)', 'Fuente']
-        
-        # Add headers with styling
-        header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
-        header_font = Font(bold=True, color='FFFFFF')
-        border = Border(
-            left=Side(style='thin'),
-            right=Side(style='thin'),
-            top=Side(style='thin'),
-            bottom=Side(style='thin')
-        )
-        
-        for col_num, header in enumerate(headers, 1):
-            cell = sheet.cell(row=1, column=col_num)
-            cell.value = header
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.border = border
-            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-        
-        # Add data rows
-        for row_num, email in enumerate(emails, 2):
-            data = [
-                email.sender,
-                email.subject,
-                email.date.strftime('%Y-%m-%d %H:%M:%S') if email.date else 'N/A',
-                email.body[:500],
-                email.source.upper()
-            ]
-            
-            for col_num, value in enumerate(data, 1):
-                cell = sheet.cell(row=row_num, column=col_num)
-                cell.value = value
-                cell.border = border
-                cell.alignment = Alignment(vertical='top', wrap_text=True)
-        
-        # Adjust column widths
-        sheet.column_dimensions['A'].width = 25
-        sheet.column_dimensions['B'].width = 40
-        sheet.column_dimensions['C'].width = 18
-        sheet.column_dimensions['D'].width = 50
-        sheet.column_dimensions['E'].width = 12
-        
-        # Set row height for header
+    def generate_report(self, groups, now=None):
+        now = now or datetime.now()
+        workbook = Workbook()
+        self._summary(workbook.active, groups, now)
+        for category, messages in groups.items():
+            if messages:
+                self._category(workbook.create_sheet(category[:31]), messages)
+        for sheet in workbook:  # print every column on one landscape page
+            sheet.page_setup.orientation = "landscape"
+            sheet.page_setup.fitToHeight = 0
+            sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = self.output_dir / f"email_report_{now:%Y%m%d_%H%M%S}.xlsx"
+        workbook.save(path)
+        return path
+
+    @staticmethod
+    def _header(sheet, row, titles):
+        for column, title in enumerate(titles, 1):
+            cell = sheet.cell(row, column, title)
+            cell.fill, cell.font, cell.border = HEADER_FILL, HEADER_FONT, BORDER
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    def _category(self, sheet, messages):
+        self._header(sheet, 1, HEADERS)
+        for row, message in enumerate(messages, 2):
+            date = message.date.strftime("%Y-%m-%d %H:%M:%S") if message.date else "N/A"
+            values = [message.sender, message.subject, date, message.body[:BODY_LIMIT], message.source.upper()]
+            for column, value in enumerate(values, 1):
+                cell = sheet.cell(row, column)
+                write_text(cell, value)
+                cell.border = BORDER
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+        for column, width in enumerate(WIDTHS, 1):
+            sheet.column_dimensions[get_column_letter(column)].width = width
         sheet.row_dimensions[1].height = 25
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
 
-    def _create_summary_sheet(self, workbook: Workbook, emails_by_category: Dict[str, List[EmailMessage]]) -> None:
-        """Create a summary sheet with statistics"""
-        sheet = workbook.create_sheet(title='Resumen', index=0)
-        
-        header_fill = PatternFill(start_color='366092', end_color='366092', fill_type='solid')
-        header_font = Font(bold=True, color='FFFFFF', size=14)
-        data_font = Font(size=12)
-        border = Border(
-            left=Side(style='thin'),
-            right=Side(style='thin'),
-            top=Side(style='thin'),
-            bottom=Side(style='thin')
-        )
-        
-        # Title
-        sheet['A1'] = 'RESUMEN DE CORREOS'
-        sheet['A1'].font = Font(bold=True, size=16)
-        sheet.merge_cells('A1:C1')
-        
-        # Timestamp
-        sheet['A2'] = f"Generado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-        sheet['A2'].font = data_font
-        sheet.merge_cells('A2:C2')
-        
-        # Statistics
-        row = 4
-        sheet[f'A{row}'] = 'Categoría'
-        sheet[f'B{row}'] = 'Total de Correos'
-        sheet[f'C{row}'] = 'Fuentes'
-        
-        for col in ['A', 'B', 'C']:
-            cell = sheet[f'{col}{row}']
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.border = border
-            cell.alignment = Alignment(horizontal='center')
-        
-        row += 1
-        total_emails = 0
-        for category, emails in emails_by_category.items():
-            count = len(emails)
-            sources = ', '.join(sorted(set(e.source for e in emails)))
-            
-            sheet[f'A{row}'] = category
-            sheet[f'B{row}'] = count
-            sheet[f'C{row}'] = sources
-            
-            for col in ['A', 'B', 'C']:
-                cell = sheet[f'{col}{row}']
-                cell.border = border
-                cell.alignment = Alignment(horizontal='left')
-            
-            total_emails += count
+    def _summary(self, sheet, groups, now):
+        sheet.title = "Summary"
+        sheet["A1"], sheet["A1"].font = "EMAIL SUMMARY", Font(bold=True, size=16)
+        sheet["A2"] = f"Generated: {now:%Y-%m-%d %H:%M:%S}"
+        self._header(sheet, 4, ["Category", "Messages", "Sources"])
+        row = 5
+        for category, messages in groups.items():
+            sources = ", ".join(sorted({message.source for message in messages}))
+            for column, value in enumerate([category, len(messages), sources], 1):
+                sheet.cell(row, column, value).border = BORDER
             row += 1
-        
-        # Total row
-        sheet[f'A{row}'] = 'TOTAL'
-        sheet[f'B{row}'] = total_emails
-        sheet[f'A{row}'].font = Font(bold=True)
-        sheet[f'B{row}'].font = Font(bold=True)
-        
-        for col in ['A', 'B', 'C']:
-            cell = sheet[f'{col}{row}']
-            cell.fill = PatternFill(start_color='D9E1F2', end_color='D9E1F2', fill_type='solid')
-            cell.border = border
-        
-        # Set column widths
-        sheet.column_dimensions['A'].width = 25
-        sheet.column_dimensions['B'].width = 18
-        sheet.column_dimensions['C'].width = 30
+        for column, value in enumerate(["TOTAL", f"=SUM(B5:B{row - 1})" if groups else 0, None], 1):
+            cell = sheet.cell(row, column, value)
+            cell.fill, cell.font, cell.border = TOTAL_FILL, Font(bold=True), BORDER
+        for column, width in zip("ABC", (25, 14, 30)):
+            sheet.column_dimensions[column].width = width
