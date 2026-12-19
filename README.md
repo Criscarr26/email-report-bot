@@ -1,16 +1,16 @@
-# 📧 Email Bot - Report Generator
+# Email Bot - Report Generator
 
 A Python automation bot that reads emails from Outlook (university notifications) and Gmail (personal emails) and generates Excel reports.
 
 ## Features
 
-- ✅ Connect to Outlook for university emails and notifications
-- ✅ Connect to Gmail for personal emails (from specific senders)
-- ✅ Automatic email categorization (University, Notifications, Personal)
-- ✅ Generate formatted Excel (XLSX) reports with email data
-- ✅ Summary statistics sheet
-- ✅ Easy configuration via `.env` file
-- ✅ Scheduled automation support
+- Connect to Outlook for university emails and notifications
+- Connect to Gmail for personal emails (from specific senders)
+- Automatic email categorization (University, Notifications, Personal)
+- Generate formatted Excel (XLSX) reports with email data
+- Summary statistics sheet
+- Easy configuration via `.env` file
+- Scheduled automation support
 
 ## Requirements
 
@@ -23,7 +23,8 @@ A Python automation bot that reads emails from Outlook (university notifications
 ### 1. Clone/Download the Project
 
 ```bash
-cd "Bot que lea correos y genere reportes"
+git clone https://github.com/Criscarr26/email-report-bot.git
+cd email-report-bot
 ```
 
 ### 2. Install Dependencies
@@ -90,7 +91,7 @@ Reports are saved as `email_report_YYYYMMDD_HHMMSS.xlsx` with:
 - **Summary Sheet**: Total counts by category
 - **Universidad Sheet**: University-related emails
 - **Notificaciones Sheet**: Notification emails
-- **Correos Personales Sheet**: Personal emails from family
+- **Correos Personales Sheet**: Emails from the personal sender you configure
 
 ## Scheduling (Optional)
 
@@ -99,7 +100,7 @@ Reports are saved as `email_report_YYYYMMDD_HHMMSS.xlsx` with:
 1. Create a batch file `run_bot.bat`:
 ```batch
 @echo off
-cd C:\Users\tu_usuario\path\to\bot
+cd C:\path\to\email-report-bot
 python main.py
 pause
 ```
@@ -119,7 +120,7 @@ Add to crontab:
 ## Project Structure
 
 ```
-Bot que lea correos y genere reportes/
+email-report-bot/
 ├── main.py                 # Main bot script
 ├── config.py               # Configuration management
 ├── email_clients.py        # Outlook & Gmail clients
